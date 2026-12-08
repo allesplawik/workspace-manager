@@ -37,6 +37,7 @@ from textual.widgets import (
 )
 from textual.worker import Worker, WorkerCancelled
 
+from .checkpoint import Checkpoints
 from .codex_history import CodexHistory, Conversation
 from .context_views import GlobalSessions, HistoryBrowser, HistoryScope
 from .conversation_titles import ConversationTitles
@@ -88,13 +89,28 @@ class Confirm(ModalScreen[bool]):
 class MemoryView(ModalScreen[None]):
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "close", "Close")]
 
-    def __init__(self, snapshot: dict[str, str]):
+    def __init__(
+        self,
+        snapshot: dict[str, str],
+        checkpoints: list[tuple[str, str]],
+        checkpoint_errors: list[str],
+    ):
         super().__init__()
         self.snapshot = snapshot
+        self.checkpoints = checkpoints
+        self.checkpoint_errors = checkpoint_errors
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(classes="dialog"):
-            yield Label("Shared workspace memory — max 400 words / 4000 characters")
+            yield Label("Task checkpoints")
+            for label, content in self.checkpoints:
+                yield Static(label, markup=False)
+                yield Static(content, markup=False)
+            if not self.checkpoints:
+                yield Label("No saved checkpoints")
+            for error in self.checkpoint_errors:
+                yield Static(error, markup=False)
+            yield Label("Shared workspace memory")
             yield Static(self.snapshot["path"], markup=False)
             yield Static(self.snapshot["content"], markup=False)
             yield Button("Close", id="close")
@@ -2602,10 +2618,15 @@ class Manager(App[None]):
         try:
             workspace = self.selected()
             await asyncio.to_thread(self.service.context, workspace)
-            snapshot = await asyncio.to_thread(Memory(workspace).read)
-            await self.push_screen_wait(MemoryView(snapshot))
+            checkpoints, checkpoint_errors = await asyncio.to_thread(Checkpoints(workspace).entries)
         except (Error, OSError, ValueError) as exc:
             self.message(str(exc))
+            return
+        try:
+            snapshot = await asyncio.to_thread(lambda: Memory(workspace).read())
+        except (Error, OSError, ValueError) as exc:
+            snapshot = {"path": ".wm/MEMORY.md", "content": str(exc)}
+        await self.push_screen_wait(MemoryView(snapshot, checkpoints, checkpoint_errors))
 
     @ui_operation
     async def action_help(self) -> None:

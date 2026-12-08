@@ -39,6 +39,9 @@ class AgentProvider(ABC):
         if any(not isinstance(arg, str) or "\0" in arg for arg in arguments):
             raise Error("Arguments must be strings without NUL")
 
+    def task_instruction_args(self, instructions: str, arguments: Sequence[str]) -> list[str]:
+        return []
+
     @abstractmethod
     def command(self, mode: str = "new", arguments: Sequence[str] = ()) -> list[str]:
         """Return argv for the provider's native interactive CLI, never a shell string."""
@@ -46,6 +49,11 @@ class AgentProvider(ABC):
 
 class ClaudeProvider(AgentProvider):
     name = "claude"
+
+    def task_instruction_args(self, instructions: str, arguments: Sequence[str]) -> list[str]:
+        if any(arg.startswith(("--append-system-prompt", "--system-prompt")) for arg in arguments):
+            return []
+        return ["--append-system-prompt", instructions]
 
     def command(self, mode: str = "new", arguments: Sequence[str] = ()) -> list[str]:
         self.validate(mode, arguments)

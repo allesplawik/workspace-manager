@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from workspace_manager.checkpoint import INSTRUCTIONS, Checkpoints, Scope
 from workspace_manager.core import Config, Error, Service
 from workspace_manager.memory import INITIAL, MAX_CHARS, MAX_WORDS, Memory
 
@@ -29,8 +30,8 @@ class MemoryTests(unittest.TestCase):
         self.assertIn("SQLite", Memory(self.service.get("task")).read()["content"])
         for name in ("AGENTS.md", "CLAUDE.md"):
             text = (Path(self.workspace.path) / name).read_text()
-            self.assertEqual(text.count("## Shared workspace memory"), 1)
-            self.assertIn(str(self.memory.path), text)
+            self.assertEqual(text.count("## Task checkpoints"), 1)
+            self.assertNotIn("wm memory show", text)
             self.assertIn("--revision", text)
 
     def test_limits_reject_without_truncating_or_changing_revision(self):
@@ -73,6 +74,7 @@ class MemoryTests(unittest.TestCase):
     def test_custom_instructions_and_existing_memory_are_preserved(self):
         agents = Path(self.workspace.path) / "AGENTS.md"
         agents.write_text("custom instructions")
+        self.memory.read()
         self.memory.path.write_text("custom summary")
         self.service.context(self.workspace)
         self.assertEqual(agents.read_text(), "custom instructions")
@@ -81,21 +83,22 @@ class MemoryTests(unittest.TestCase):
     def test_legacy_workspace_is_upgraded_without_duplicate_instruction_blocks(self):
         for filename in ("AGENTS.md", "CLAUDE.md"):
             path = Path(self.workspace.path) / filename
-            path.write_text(path.read_text().split("\n## Shared workspace memory")[0])
-        self.memory.path.unlink()
+            base = path.read_text().removesuffix(INSTRUCTIONS)
+            path.write_text(
+                base
+                + (Memory.legacy_instructions(self.workspace) if filename == "AGENTS.md" else "")
+            )
         self.service.context(self.workspace)
         self.service.context(self.workspace)
+        self.assertFalse(self.memory.path.exists())
         self.assertEqual(self.memory.read()["content"], INITIAL)
         for filename in ("AGENTS.md", "CLAUDE.md"):
             self.assertEqual(
-                (Path(self.workspace.path) / filename)
-                .read_text()
-                .count("## Shared workspace memory"),
+                (Path(self.workspace.path) / filename).read_text().count("## Task checkpoints"),
                 1,
             )
 
     def test_symlink_refused_and_oversized_direct_edits_not_loaded(self):
-        self.memory.path.unlink()
         outside = self.root / "outside"
         outside.write_text("precious")
         self.memory.path.symlink_to(outside)
@@ -145,6 +148,10 @@ class MemoryUITests(unittest.IsolatedAsyncioTestCase):
             workspace = service.create("task")
             memory = Memory(workspace)
             memory.update("Decision: keep one shared summary.", memory.read()["revision"])
+            checkpoint = (
+                "Stan: Fixed expiry.\nWeryfikacja: Unit test passed.\nDalej: Run integration.\n"
+            )
+            Checkpoints(workspace).update(Scope("shared", "release"), checkpoint, "missing")
             app = Manager(service)
             async with app.run_test(size=(100, 35)) as pilot:
                 await app.workers.wait_for_complete()
@@ -156,5 +163,6 @@ class MemoryUITests(unittest.IsolatedAsyncioTestCase):
                         break
                 self.assertIsInstance(app.screen, MemoryView)
                 self.assertIn("one shared summary", app.screen.snapshot["content"])
+                self.assertEqual(app.screen.checkpoints, [("release", checkpoint)])
                 await pilot.press("escape")
                 self.assertNotIsInstance(app.screen, MemoryView)

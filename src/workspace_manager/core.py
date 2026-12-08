@@ -456,10 +456,9 @@ class Service:
             return workspace
 
     def context(self, workspace: Workspace) -> None:
+        from .checkpoint import INSTRUCTIONS
         from .memory import Memory
 
-        memory = Memory(workspace)
-        memory.read()
         text = (
             f"# Workspace {workspace.name}\n\n"
             "Repositories are independent Git worktrees. Never reset, clean, force or delete branches.\n"
@@ -469,16 +468,16 @@ class Service:
             "Current repository paths and sources are listed in .wm/workspace.json.\n"
             "Inspect actual Git status and branch; metadata is not authoritative.\n"
         )
-        instructions = memory.instructions()
+        legacy = text + Memory.legacy_instructions(workspace)
         for filename in ("CLAUDE.md", "AGENTS.md"):
             path = no_symlinks(Path(workspace.path) / filename)
             try:
                 with path.open("x") as stream:
-                    stream.write(text + instructions)
+                    stream.write(text + INSTRUCTIONS)
             except FileExistsError:
                 # Upgrade only the exact legacy template; preserve custom instructions.
-                if path.read_text() == text:
-                    atomic_text(path, text + instructions)
+                if path.read_text() in {text, legacy}:
+                    atomic_text(path, text + INSTRUCTIONS)
 
     def add(
         self,
