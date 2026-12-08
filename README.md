@@ -131,41 +131,66 @@ Global TOML uses `default_agent`, `conflict_policy`, and `[agents.claude]`, `[ag
 
 For interrupted repository creation, `wm repo recover task repo` reconciles the journal: if the directory and registration are absent it forgets only the failed intent; if both exist and ownership is verified it marks the repo ready. It never removes files or branches. Ignored files (including whitespace names), assume-unchanged and skip-worktree flags block removal until manually audited.
 
-## Compact memory shared across sessions
+## Task checkpoints
 
-Each workspace has one `.wm/MEMORY.md`, shared by its repositories and providers.
-Press **M** on the selected workspace to view it. The file holds current progress,
-decisions and assumptions, findings/blockers, and next steps. It is rewritten as a
-current-state handoff, never appended as a transcript or per-session journal.
-
-The limit is **400 words and 4000 characters** (both apply). The CLI rejects oversized
-updates without truncating or replacing the previous summary. It refuses to load a
-file that was edited outside these limits. There is no automatic model call, extra
-AI service, or collection of terminal output.
+A checkpoint is the latest short handoff for a managed repository and its current
+Git branch. From a worktree or any of its subdirectories run:
 
 ```sh
-wm memory show workspace1
-wm memory show workspace1 --json
-# Write the condensed replacement to a UTF-8 file, then use the revision from JSON:
-wm memory update workspace1 --file /tmp/summary.md --revision HASH_FROM_SHOW
+wm checkpoint show --current
+revision=$(wm checkpoint revision --current)
+wm checkpoint update --current --file /tmp/wm-checkpoint.md --revision "$revision"
 ```
 
-A separate lock, revision check and atomic replacement protect concurrent writes.
-If another session saves first, read again and merge its findings before retrying.
-Do not edit the shared file directly: that bypasses the bounds and conflict check.
-Keep temporary proposals outside repository worktrees and remove them when done.
+The revision token is valid only for the selected scope, including on the
+first write. For a shared task or detached HEAD, use
+`--scope release` in place of `--current`. You can add `--workspace NAME` to
+a named scope when outside the workspace. At workspace root `--current` works
+when there is one ready repository. Use `--repo NAME` to select a repository
+explicitly. A stale revision cannot overwrite an
+existing entry. After a conflict, read, merge, and try again. `show --json`
+provides both content and revision. Plain `show` prints nothing for a missing
+checkpoint. Repository checkpoints are tied to the worktree registration and
+source, so removing and re-adding a repository starts a new entry even when
+the path and branch are reused. Older entries remain visible under **M** and
+can be copied into a verified current scope.
 
-Generated workspace `AGENTS.md` and `CLAUDE.md` instruct agents to read memory at
-session start and update it after meaningful progress and before ending a session.
-The exact legacy generated template is upgraded on the next launch, memory view,
-or `wm memory show`; custom instruction files remain untouched. If you maintain
-custom instructions, add this policy yourself. When starting in a repository,
-ensure the agent has read the workspace instructions and has permission to access
-its parent `.wm/MEMORY.md`. Already running sessions need to be told about the new
-policy; reattaching does not inject a new prompt into a running conversation.
+Write one line for each required field and add the optional blocker when relevant:
 
-Summarization depends on the agent following those instructions. Forced termination
-cannot produce a new summary, so milestone updates matter. Notes are context, not
-permission or verified truth: check them against Git and actual tests. Do not store
-secrets, full transcripts, or verbose logs. The manager never silently discards an
-existing memory file, and upgrading does not overwrite a saved summary.
+```text
+Stan: Session expiry now uses the server clock in api/auth.py.
+Weryfikacja: Unit tests passed. Integration tests have not run.
+Dalej: Run pytest tests/integration/test_auth.py.
+Blokada: The integration run needs a local PostgreSQL instance.
+```
+
+Aim for 500–750 characters. The complete rendered checkpoint may contain at most
+1000 characters. Include actual verification and a concrete next action. Keep
+temporary proposals outside worktrees and omit secrets and transcripts.
+
+Press **M** to see saved checkpoints and the existing shared workspace memory.
+In a fresh agent conversation, ask it to take over the current task from its
+checkpoint. A live tmux attach or native resume does not load a checkpoint.
+Agents save after a meaningful change to the next action or blocker, or during an
+unfinished handoff, when the agent has received the WM instructions. For new agents
+started from a subdirectory, WM supplies the rule through Claude's appended
+system prompt. If Claude has a custom system prompt argument, include the rule
+there. For Codex worktree launches, add the rule or an instruction to read the
+WM workspace's `AGENTS.md` to the repository's existing `AGENTS.md`. This keeps
+Codex project discovery and trust settings in effect. Alternatively, if you want
+Codex to discover project instructions and configuration from the workspace
+root, explicitly configure the Codex provider arguments `-c` and
+`project_root_markers=[".wm"]` in WM after reviewing the parent project's
+configuration.
+
+To save from a worktree, the agent needs write access to
+`WORKSPACE/.wm/checkpoints`. If a Codex sandbox denies writes, create that
+directory locally and use the provider's `--add-dir` option for that directory
+when you want to grant access. A read-only session can still inspect an existing
+checkpoint. WM keeps the provider's sandbox mode and approval settings.
+
+WM updates exact copies of its previous instruction templates. Custom agent
+instructions remain unchanged. If yours still require reading shared memory at
+session start, remove that rule and use checkpoint instructions instead. The old
+`.wm/MEMORY.md` is available on request through `wm memory show NAME` and is
+never automatically copied into a task checkpoint.

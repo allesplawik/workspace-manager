@@ -10,6 +10,7 @@ from typing import Annotated
 
 import typer
 
+from .checkpoint import MAX_CHARS, Checkpoints, locate
 from .core import Config, Error, Git, Service, Workspace
 from .providers import PROVIDERS, provider
 from .terminal import AI, Tmux, diagnostics
@@ -22,12 +23,14 @@ terminal_app = typer.Typer()
 ai_app = typer.Typer()
 config_app = typer.Typer()
 memory_app = typer.Typer()
+checkpoint_app = typer.Typer()
 app.add_typer(workspace_app, name="workspace")
 app.add_typer(repo_app, name="repo")
 app.add_typer(terminal_app, name="terminal")
 app.add_typer(ai_app, name="ai")
 app.add_typer(config_app, name="config")
 app.add_typer(memory_app, name="memory")
+app.add_typer(checkpoint_app, name="checkpoint")
 
 
 @app.callback(invoke_without_command=True)
@@ -460,6 +463,56 @@ def memory_update(
     if len(data) > MAX_BYTES:
         raise Error("Proposed memory is too large; condense it before saving")
     typer.echo(Memory(Service().get(workspace)).update(data.decode("utf-8"), revision))
+
+
+@checkpoint_app.command("show")
+def checkpoint_show(
+    current: bool = False,
+    scope: str | None = None,
+    workspace: str | None = None,
+    repo_name: Annotated[str | None, typer.Option("--repo")] = None,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Read one task checkpoint."""
+    owner, task = locate(Service(), Path.cwd(), current, scope, workspace, repo_name)
+    checkpoints = Checkpoints(owner)
+    snapshot = checkpoints.read(task)
+    if snapshot is not None:
+        if as_json:
+            snapshot["revision"] = checkpoints.format_revision(task, snapshot["revision"])
+            typer.echo(json.dumps(snapshot, ensure_ascii=False))
+        else:
+            typer.echo(snapshot["content"], nl=False)
+
+
+@checkpoint_app.command("revision")
+def checkpoint_revision(
+    current: bool = False,
+    scope: str | None = None,
+    workspace: str | None = None,
+    repo_name: Annotated[str | None, typer.Option("--repo")] = None,
+) -> None:
+    """Print the revision for an update without reading the checkpoint into context."""
+    owner, task = locate(Service(), Path.cwd(), current, scope, workspace, repo_name)
+    typer.echo(Checkpoints(owner).revision_token(task))
+
+
+@checkpoint_app.command("update")
+def checkpoint_update(
+    file: Annotated[Path, typer.Option("--file")],
+    revision: Annotated[str, typer.Option("--revision")],
+    current: bool = False,
+    scope: str | None = None,
+    workspace: str | None = None,
+    repo_name: Annotated[str | None, typer.Option("--repo")] = None,
+) -> None:
+    """Replace one checkpoint using its current revision."""
+    owner, task = locate(Service(), Path.cwd(), current, scope, workspace, repo_name)
+    with file.expanduser().open("rb") as stream:
+        data = stream.read(MAX_CHARS * 4 + 1)
+    if len(data) > MAX_CHARS * 4:
+        raise Error(f"Checkpoint exceeds {MAX_CHARS} characters; nothing was saved")
+    typer.echo(Checkpoints(owner).update_with_token(task, data.decode("utf-8"), revision))
 
 
 @app.command("doctor")

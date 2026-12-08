@@ -158,6 +158,30 @@ class ProviderTests(unittest.TestCase):
             launcher.launch(self.workspace, "shell")
             self.assertEqual(new.call_args.args[3], "shell")
 
+    def test_worktree_instructions_only_on_new_agent_processes(self):
+        tree = Path(self.workspace.path) / "api"
+        tree.mkdir()
+        launcher = AI(self.config)
+        with (
+            patch.object(Tmux, "list", return_value=[]) as panes,
+            patch.object(Tmux, "_new", return_value="%1") as new,
+        ):
+            for tool in ("claude", "codex"):
+                launcher.launch(self.workspace, tool, cwd=tree)
+                argv = " ".join(new.call_args.args[2])
+                if tool == "claude":
+                    self.assertIn("Task checkpoints", argv)
+                else:
+                    self.assertNotIn("project_root_markers=", argv)
+                    self.assertNotIn("developer_instructions=", argv)
+                for mode in ("resume", "continue"):
+                    launcher.launch(self.workspace, tool, mode, cwd=tree)
+                    self.assertNotIn("Task checkpoints", " ".join(new.call_args.args[2]))
+            panes.return_value = [{"pane": "%2", "kind": "codex", "cwd": str(tree), "dead": "0"}]
+            new.reset_mock()
+            self.assertEqual(launcher.launch(self.workspace, "codex", cwd=tree), "%2")
+            new.assert_not_called()
+
     def test_sibling_cwds_still_warn_before_spawn(self):
         first = Path(self.workspace.path) / "frontend"
         second = Path(self.workspace.path) / "backend"

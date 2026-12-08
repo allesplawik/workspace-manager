@@ -974,6 +974,10 @@ class AI:
                     if self.on_warning is not None:
                         self.on_warning(message)
             arguments = [*self.config.agent_args.get(tool, []), *(extra_args or [])]
+            if selected.is_agent and mode == "new" and desired != root:
+                from .checkpoint import INSTRUCTIONS
+
+                arguments = [*selected.task_instruction_args(INSTRUCTIONS, arguments), *arguments]
             command = selected.command(mode, arguments)
             if session_id is not None:
                 command.append(session_id)
